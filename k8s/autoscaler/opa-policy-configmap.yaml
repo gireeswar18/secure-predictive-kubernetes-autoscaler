@@ -1,0 +1,149 @@
+﻿apiVersion: v1
+data:
+  autoscaling.rego: "package autoscaler.policy\n\nimport rego.v1\n\nvalid_decisions
+    := {\"SCALE_UP\", \"SCALE_DOWN\", \"HOLD\", \"HOLD_COOLDOWN\", \"HOLD_GUARDRAIL\"}\n\n#
+    ---------------------------------------------------------------------------\n#
+    1. Input schema and field validation\n# ---------------------------------------------------------------------------\ndeny
+    contains \"Missing required 'input' payload.\" if {\n\tnot input\n}\n\ndeny contains
+    \"Input payload must be a JSON object.\" if {\n\tinput\n\tnot is_object(input)\n}\n\ndeny
+    contains \"Missing required 'recommendation' object.\" if {\n\tis_object(input)\n\trec
+    := object.get(input, \"recommendation\", null)\n\tnot is_object(rec)\n}\n\ndeny
+    contains \"Missing required 'resources' object.\" if {\n\tis_object(input)\n\tres
+    := object.get(input, \"resources\", null)\n\tnot is_object(res)\n}\n\ndeny contains
+    \"Missing or empty 'recommendation.namespace'.\" if {\n\tis_object(input.recommendation)\n\tns
+    := object.get(input.recommendation, \"namespace\", \"\")\n\tnot _non_empty_string(ns)\n}\n\ndeny
+    contains \"Missing or empty 'recommendation.deployment_name'.\" if {\n\tis_object(input.recommendation)\n\tdep
+    := object.get(input.recommendation, \"deployment_name\", \"\")\n\tnot _non_empty_string(dep)\n}\n\ndeny
+    contains sprintf(\"Invalid or missing 'recommendation.decision': %v.\", [object.get(input.recommendation,
+    \"decision\", null)]) if {\n\tis_object(input.recommendation)\n\tdec := object.get(input.recommendation,
+    \"decision\", null)\n\tnot dec in valid_decisions\n}\n\ndeny contains \"Invalid
+    'recommendation.dry_run': must be a boolean.\" if {\n\tis_object(input.recommendation)\n\tdr
+    := object.get(input.recommendation, \"dry_run\", null)\n\tnot is_boolean(dr)\n}\n\ndeny
+    contains \"Invalid or missing integer replica counts (current_replicas, raw_desired_replicas,
+    recommended_replicas must be integers >= 1).\" if {\n\tis_object(input.recommendation)\n\tsome
+    field_name in [\"current_replicas\", \"raw_desired_replicas\", \"recommended_replicas\"]\n\tval
+    := object.get(input.recommendation, field_name, null)\n\tnot _positive_int(val)\n}\n\ndeny
+    contains \"Invalid or missing replica bounds (min_replicas >= 1 and max_replicas
+    >= min_replicas required).\" if {\n\tis_object(input.recommendation)\n\tmin_r
+    := object.get(input.recommendation, \"min_replicas\", null)\n\tmax_r := object.get(input.recommendation,
+    \"max_replicas\", null)\n\tnot _valid_bounds(min_r, max_r)\n}\n\ndeny contains
+    \"Invalid or out-of-range 'recommendation.predicted_cpu_util_percent': must be
+    a number in [0, 100].\" if {\n\tis_object(input.recommendation)\n\tpred := object.get(input.recommendation,
+    \"predicted_cpu_util_percent\", null)\n\tnot _pct_in_range(pred)\n}\n\ndeny contains
+    \"Missing or non-numeric threshold/cooldown/epoch fields in 'recommendation'.\"
+    if {\n\tis_object(input.recommendation)\n\tsome field_name in [\n\t\t\"target_cpu_util_percent\",\n\t\t\"scale_up_threshold_percent\",\n\t\t\"scale_down_threshold_percent\",\n\t\t\"cooldown_seconds\",\n\t\t\"now_epoch\",\n\t]\n\tval
+    := object.get(input.recommendation, field_name, null)\n\tnot is_number(val)\n}\n\ndeny
+    contains \"Missing or invalid positive numeric fields in 'resources'.\" if {\n\tis_object(input.resources)\n\tsome
+    field_name in [\n\t\t\"per_replica_cpu_request_cores\",\n\t\t\"per_replica_mem_request_mib\",\n\t\t\"node_allocatable_cpu_cores\",\n\t\t\"node_allocatable_mem_mib\",\n\t\t\"max_cluster_cpu_utilization_fraction\",\n\t\t\"max_cluster_mem_utilization_fraction\",\n\t]\n\tval
+    := object.get(input.resources, field_name, null)\n\tnot _positive_number(val)\n}\n\ndeny
+    contains \"Resource utilization fractions must be in (0, 1].\" if {\n\tis_object(input.resources)\n\tsome
+    field_name in [\"max_cluster_cpu_utilization_fraction\", \"max_cluster_mem_utilization_fraction\"]\n\tval
+    := object.get(input.resources, field_name, null)\n\tis_number(val)\n\tval > 1\n}\n\n#
+    ---------------------------------------------------------------------------\n#
+    2. Target CPU (50%) and hysteresis threshold configuration checks\n# ---------------------------------------------------------------------------\ndeny
+    contains sprintf(\"Unsupported target_cpu_util_percent=%v: policy requires 50%%.\",
+    [rec.target_cpu_util_percent]) if {\n\trec := input.recommendation\n\tis_number(rec.target_cpu_util_percent)\n\trec.target_cpu_util_percent
+    != 50\n}\n\ndeny contains \"Invalid hysteresis thresholds: scale_down_threshold_percent
+    must be < target <= scale_up_threshold_percent.\" if {\n\trec := input.recommendation\n\tis_number(rec.scale_down_threshold_percent)\n\tis_number(rec.scale_up_threshold_percent)\n\tis_number(rec.target_cpu_util_percent)\n\tnot
+    _valid_hysteresis(rec.scale_down_threshold_percent, rec.target_cpu_util_percent,
+    rec.scale_up_threshold_percent)\n}\n\n# ---------------------------------------------------------------------------\n#
+    3. Replica bounds & decision consistency checks\n# ---------------------------------------------------------------------------\ndeny
+    contains sprintf(\"recommended_replicas (%d) is below min_replicas (%d).\", [rec.recommended_replicas,
+    rec.min_replicas]) if {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.min_replicas)\n\trec.recommended_replicas
+    < rec.min_replicas\n}\n\ndeny contains sprintf(\"recommended_replicas (%d) exceeds
+    max_replicas (%d).\", [rec.recommended_replicas, rec.max_replicas]) if {\n\trec
+    := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.max_replicas)\n\trec.recommended_replicas
+    > rec.max_replicas\n}\n\ndeny contains \"Decision 'SCALE_UP' requires recommended_replicas
+    > current_replicas.\" if {\n\trec := input.recommendation\n\trec.decision == \"SCALE_UP\"\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    <= rec.current_replicas\n}\n\ndeny contains \"Decision 'SCALE_DOWN' requires recommended_replicas
+    < current_replicas.\" if {\n\trec := input.recommendation\n\trec.decision == \"SCALE_DOWN\"\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    >= rec.current_replicas\n}\n\ndeny contains sprintf(\"Decision '%s' must keep
+    recommended_replicas (%d) equal to current_replicas (%d).\", [rec.decision, rec.recommended_replicas,
+    rec.current_replicas]) if {\n\trec := input.recommendation\n\trec.decision in
+    {\"HOLD\", \"HOLD_COOLDOWN\", \"HOLD_GUARDRAIL\"}\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    != rec.current_replicas\n}\n\n# ---------------------------------------------------------------------------\n#
+    4. Permitted scale-up / scale-down & proportional 50%-target checks\n# ---------------------------------------------------------------------------\ndeny
+    contains sprintf(\"Scale-up denied: predicted CPU %.2f%% is below scale_up_threshold
+    %.2f%%.\", [rec.predicted_cpu_util_percent, rec.scale_up_threshold_percent]) if
+    {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    > rec.current_replicas\n\tis_number(rec.predicted_cpu_util_percent)\n\tis_number(rec.scale_up_threshold_percent)\n\trec.predicted_cpu_util_percent
+    < rec.scale_up_threshold_percent\n}\n\ndeny contains sprintf(\"Scale-up denied:
+    recommended_replicas (%d) exceeds proportional 50%% target (%d).\", [rec.recommended_replicas,
+    prop]) if {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    > rec.current_replicas\n\t_pct_in_range(rec.predicted_cpu_util_percent)\n\t_positive_number(rec.target_cpu_util_percent)\n\tprop
+    := _scale_up_proportional_cap(rec)\n\trec.recommended_replicas > prop\n}\n\ndeny
+    contains sprintf(\"Scale-down denied: predicted CPU %.2f%% exceeds scale_down_threshold
+    %.2f%%.\", [rec.predicted_cpu_util_percent, rec.scale_down_threshold_percent])
+    if {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    < rec.current_replicas\n\tis_number(rec.predicted_cpu_util_percent)\n\tis_number(rec.scale_down_threshold_percent)\n\trec.predicted_cpu_util_percent
+    > rec.scale_down_threshold_percent\n}\n\ndeny contains sprintf(\"Scale-down denied:
+    recommended_replicas (%d) is below proportional 50%% target (%d).\", [rec.recommended_replicas,
+    prop]) if {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    < rec.current_replicas\n\t_pct_in_range(rec.predicted_cpu_util_percent)\n\t_positive_number(rec.target_cpu_util_percent)\n\tprop
+    := max([1, ceil((rec.current_replicas * rec.predicted_cpu_util_percent) / rec.target_cpu_util_percent)])\n\trec.recommended_replicas
+    < prop\n}\n\ndeny contains sprintf(\"Scale-down denied: projected per-replica
+    CPU (%.2f%%) would breach scale_up_threshold (%.2f%%).\", [proj, rec.scale_up_threshold_percent])
+    if {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    < rec.current_replicas\n\t_pct_in_range(rec.predicted_cpu_util_percent)\n\tis_number(rec.scale_up_threshold_percent)\n\tproj
+    := (rec.current_replicas * rec.predicted_cpu_util_percent) / rec.recommended_replicas\n\tproj
+    >= rec.scale_up_threshold_percent\n}\n\n# ---------------------------------------------------------------------------\n#
+    5. Cooldown restriction check\n# ---------------------------------------------------------------------------\ndeny
+    contains \"Invalid cooldown timestamps: now_epoch < last_scale_epoch.\" if {\n\trec
+    := input.recommendation\n\tlast := object.get(rec, \"last_scale_epoch\", null)\n\tlast
+    != null\n\tis_number(last)\n\tis_number(rec.now_epoch)\n\trec.now_epoch < last\n}\n\ndeny
+    contains sprintf(\"Cooldown restriction violated: %v seconds elapsed < required
+    %v seconds.\", [elapsed, rec.cooldown_seconds]) if {\n\trec := input.recommendation\n\t_positive_int(rec.recommended_replicas)\n\t_positive_int(rec.current_replicas)\n\trec.recommended_replicas
+    != rec.current_replicas\n\tlast := object.get(rec, \"last_scale_epoch\", null)\n\tlast
+    != null\n\tis_number(last)\n\tis_number(rec.now_epoch)\n\tis_number(rec.cooldown_seconds)\n\trec.now_epoch
+    >= last\n\telapsed := rec.now_epoch - last\n\telapsed < rec.cooldown_seconds\n}\n\n#
+    ---------------------------------------------------------------------------\n#
+    6. Cluster CPU and memory resource limit checks\n# ---------------------------------------------------------------------------\ndeny
+    contains sprintf(\"CPU resource limit exceeded: %.2f cores requested > %.2f cores
+    budget.\", [req_cpu, max_cpu]) if {\n\trec := input.recommendation\n\tres := input.resources\n\t_positive_int(rec.recommended_replicas)\n\t_positive_number(res.per_replica_cpu_request_cores)\n\t_positive_number(res.node_allocatable_cpu_cores)\n\t_positive_number(res.max_cluster_cpu_utilization_fraction)\n\treq_cpu
+    := rec.recommended_replicas * res.per_replica_cpu_request_cores\n\tmax_cpu :=
+    res.node_allocatable_cpu_cores * res.max_cluster_cpu_utilization_fraction\n\treq_cpu
+    > max_cpu\n}\n\ndeny contains sprintf(\"Memory resource limit exceeded: %.2f MiB
+    requested > %.2f MiB budget.\", [req_mem, max_mem]) if {\n\trec := input.recommendation\n\tres
+    := input.resources\n\t_positive_int(rec.recommended_replicas)\n\t_positive_number(res.per_replica_mem_request_mib)\n\t_positive_number(res.node_allocatable_mem_mib)\n\t_positive_number(res.max_cluster_mem_utilization_fraction)\n\treq_mem
+    := rec.recommended_replicas * res.per_replica_mem_request_mib\n\tmax_mem := res.node_allocatable_mem_mib
+    * res.max_cluster_mem_utilization_fraction\n\treq_mem > max_mem\n}\n\n# ---------------------------------------------------------------------------\n#
+    7. Optional dynamic standby pool & replenishment validation (when input.standby
+    is provided)\n# ---------------------------------------------------------------------------\ndeny
+    contains \"Invalid 'standby' object: must be a JSON object when provided.\" if
+    {\n\tst := object.get(input, \"standby\", null)\n\tst != null\n\tnot is_object(st)\n}\n\ndeny
+    contains sprintf(\"Invalid standby.required_standby_count (%v): must be integer
+    in [0, max_standby_replicas].\", [st.required_standby_count]) if {\n\tst := object.get(input,
+    \"standby\", null)\n\tis_object(st)\n\treq := object.get(st, \"required_standby_count\",
+    null)\n\tmax_s := object.get(st, \"max_standby_replicas\", 4)\n\tnot is_number(req)\n}\n\ndeny
+    contains sprintf(\"Standby required_standby_count (%d) exceeds max_standby_replicas
+    (%d).\", [st.required_standby_count, st.max_standby_replicas]) if {\n\tst := object.get(input,
+    \"standby\", null)\n\tis_object(st)\n\tis_number(st.required_standby_count)\n\tis_number(st.max_standby_replicas)\n\tst.required_standby_count
+    > st.max_standby_replicas\n}\n\ndeny contains sprintf(\"Negative standby.required_standby_count
+    (%v) is not permitted.\", [st.required_standby_count]) if {\n\tst := object.get(input,
+    \"standby\", null)\n\tis_object(st)\n\tis_number(st.required_standby_count)\n\tst.required_standby_count
+    < 0\n}\n\ndeny contains sprintf(\"Combined active + standby CPU requests (%.2f
+    cores) exceed cluster budget (%.2f cores).\", [total_cpu, max_cpu]) if {\n\tst
+    := object.get(input, \"standby\", null)\n\tis_object(st)\n\tis_number(st.required_standby_count)\n\tst.required_standby_count
+    > 0\n\trec := input.recommendation\n\tres := input.resources\n\t_positive_int(rec.recommended_replicas)\n\t_positive_number(res.per_replica_cpu_request_cores)\n\t_positive_number(res.node_allocatable_cpu_cores)\n\t_positive_number(res.max_cluster_cpu_utilization_fraction)\n\ttotal_cpu
+    := (rec.recommended_replicas + st.required_standby_count) * res.per_replica_cpu_request_cores\n\tmax_cpu
+    := res.node_allocatable_cpu_cores * res.max_cluster_cpu_utilization_fraction\n\ttotal_cpu
+    > max_cpu\n}\n\n# ---------------------------------------------------------------------------\n#
+    Helpers & Structured Result\n# ---------------------------------------------------------------------------\n_non_empty_string(x)
+    if {\n\tis_string(x)\n\tcount(trim_space(x)) > 0\n}\n\n_positive_int(x) if {\n\tis_number(x)\n\tfloor(x)
+    == x\n\tx >= 1\n}\n\n_positive_number(x) if {\n\tis_number(x)\n\tx > 0\n}\n\n_pct_in_range(x)
+    if {\n\tis_number(x)\n\tx >= 0\n\tx <= 100\n}\n\n_valid_bounds(min_r, max_r) if
+    {\n\t_positive_int(min_r)\n\t_positive_int(max_r)\n\tmax_r >= min_r\n}\n\n_scale_up_proportional_cap(rec)
+    := max([\n\tceil((rec.current_replicas * rec.predicted_cpu_util_percent) / rec.target_cpu_util_percent),\n\trec.current_replicas
+    + 1,\n]) if {\n\trec.predicted_cpu_util_percent == rec.scale_up_threshold_percent\n}
+    else := ceil((rec.current_replicas * rec.predicted_cpu_util_percent) / rec.target_cpu_util_percent)\n\n_valid_hysteresis(down_t,
+    target_t, up_t) if {\n\tdown_t >= 0\n\tdown_t < target_t\n\ttarget_t <= up_t\n\tup_t
+    <= 100\n}\n\nallow if {\n\tcount(deny) == 0\n}\n\ndefault allow := false\n\ndecision
+    := \"ALLOW\" if {\n\tallow\n} else := \"DENY\"\n\nreasons := [\"All OPA autoscaling
+    policy checks passed.\"] if {\n\tallow\n} else := sort([msg | some msg in deny])\n\nresult
+    := {\n\t\"allow\": allow,\n\t\"decision\": decision,\n\t\"reasons\": reasons,\n\t\"violations\":
+    sort([msg | some msg in deny]),\n\t\"target_cpu_util_percent\": object.get(object.get(input,
+    \"recommendation\", {}), \"target_cpu_util_percent\", null),\n}\n"
+kind: ConfigMap
+metadata:
+  name: opa-autoscaling-policy
+  namespace: project-system

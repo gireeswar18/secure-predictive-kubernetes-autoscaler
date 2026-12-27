@@ -1,0 +1,425 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-providers
+  namespace: project-system
+  labels:
+    app: grafana
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: "Kubernetes Application Monitoring"
+        orgId: 1
+        folder: ""
+        type: file
+        disableDeletion: false
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-app-dashboard
+  namespace: project-system
+  labels:
+    app: grafana
+data:
+  k8s-app-monitoring.json: |
+    {
+      "uid": "k8s-app-monitoring",
+      "title": "Kubernetes Application Monitoring",
+      "tags": ["kubernetes", "lstm-experiments", "application"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "15s",
+      "time": {
+        "from": "now-30m",
+        "to": "now"
+      },
+      "editable": true,
+      "graphTooltip": 1,
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Incoming HTTP Requests/sec",
+          "description": "Total HTTP requests handled by ddos-gateway (accepted + rejected).",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(ddos_gateway_requests_total[1m]))",
+              "legendFormat": "Incoming"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "decimals": 2
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Aggregate CPU Utilization",
+          "description": "Average CPU utilization (%) across active application pods in lstm-experiments.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "avg(cpu_util_percent{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*\"})",
+              "legendFormat": "Avg CPU"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 2,
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 50 },
+                  { "color": "red", "value": 80 }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Aggregate Memory Utilization",
+          "description": "Average memory utilization (%) across active application pods in lstm-experiments.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "avg(mem_util_percent{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*\"})",
+              "legendFormat": "Avg Memory"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 2,
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 70 },
+                  { "color": "red", "value": 85 }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Active Primary Pods",
+          "description": "Ready workload-primary pods serving traffic in lstm-experiments.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "workload_app_role_pods{namespace=\"lstm-experiments\",role=\"active_primary\"}",
+              "legendFormat": "Active Primary"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "Promoted Standby Pods",
+          "description": "standby-workload-primary pods promoted to active (app=workload-primary, standby-state=active). Displays 0 when healthy and none promoted; No Data on telemetry failure.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "workload_app_role_pods{namespace=\"lstm-experiments\",role=\"promoted_standby\"}",
+              "legendFormat": "Promoted Standby"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 6,
+          "type": "stat",
+          "title": "Inactive Warm Standby Pods",
+          "description": "Warm standby pods isolated from Service/workload-primary (standby-state=inactive).",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "workload_app_role_pods{namespace=\"lstm-experiments\",role=\"inactive_standby\"}",
+              "legendFormat": "Inactive Standby"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Application HTTP Request Rate",
+          "description": "Incoming, forwarded (accepted), and blocked (rejected) HTTP requests/sec at ddos-gateway.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 8, "w": 8, "x": 0, "y": 4 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(ddos_gateway_requests_total[1m]))",
+              "legendFormat": "Incoming req/s"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(rate(ddos_gateway_requests_total{decision=\"accepted\"}[1m]))",
+              "legendFormat": "Forwarded req/s"
+            },
+            {
+              "refId": "C",
+              "expr": "sum(rate(ddos_gateway_requests_total{decision=\"rejected\"}[1m]))",
+              "legendFormat": "Blocked req/s"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "custom": { "lineWidth": 2, "fillOpacity": 10 }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": { "displayMode": "list", "placement": "bottom" },
+            "tooltip": { "mode": "multi" }
+          }
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Per-Pod CPU Utilization (%)",
+          "description": "CPU utilization per application pod in lstm-experiments.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 8, "w": 8, "x": 8, "y": 4 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "cpu_util_percent{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*|workload-secondary-.*\"}",
+              "legendFormat": "{{pod}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "custom": { "lineWidth": 2, "fillOpacity": 15 }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": { "displayMode": "list", "placement": "bottom" },
+            "tooltip": { "mode": "multi" }
+          }
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Per-Pod Memory Utilization (%)",
+          "description": "Memory working set utilization per application pod in lstm-experiments.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 8, "w": 8, "x": 16, "y": 4 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "mem_util_percent{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*|workload-secondary-.*\"}",
+              "legendFormat": "{{pod}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "custom": { "lineWidth": 2, "fillOpacity": 15 }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": { "displayMode": "list", "placement": "bottom" },
+            "tooltip": { "mode": "multi" }
+          }
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "Network Receive & Transmit Throughput",
+          "description": "Aggregate network RX (net_in_bps) and TX (net_out_bps) in bytes/sec for active application pods.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(net_in_bps{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*|workload-secondary-.*\"})",
+              "legendFormat": "Receive (RX)"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(net_out_bps{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*|workload-secondary-.*\"})",
+              "legendFormat": "Transmit (TX)"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps",
+              "custom": { "lineWidth": 2, "fillOpacity": 12 }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": { "displayMode": "list", "placement": "bottom" },
+            "tooltip": { "mode": "multi" }
+          }
+        },
+        {
+          "id": 11,
+          "type": "table",
+          "title": "Application Pod Status",
+          "description": "Application pods in lstm-experiments (active_primary, promoted_standby, inactive_standby, workload_secondary) with readiness, CPU %, and Memory %.",
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "workload_app_pod_state{namespace=\"lstm-experiments\"}",
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "refId": "B",
+              "expr": "cpu_util_percent{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*|workload-secondary-.*\"}",
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "refId": "C",
+              "expr": "mem_util_percent{namespace=\"lstm-experiments\",pod=~\"workload-primary-.*|standby-workload-primary-.*|workload-secondary-.*\"}",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            { "id": "merge", "options": {} },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true,
+                  "container": true,
+                  "Value #A": true
+                },
+                "renameByName": {
+                  "pod": "Pod",
+                  "namespace": "Namespace",
+                  "role": "Role",
+                  "ready": "Ready",
+                  "Value #B": "CPU (%)",
+                  "Value #C": "Memory (%)"
+                }
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": [
+              {
+                "matcher": { "id": "byName", "options": "CPU (%)" },
+                "properties": [{ "id": "unit", "value": "percent" }, { "id": "decimals", "value": 2 }]
+              },
+              {
+                "matcher": { "id": "byName", "options": "Memory (%)" },
+                "properties": [{ "id": "unit", "value": "percent" }, { "id": "decimals", "value": 2 }]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true
+          }
+        }
+      ]
+    }

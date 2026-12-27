@@ -1,0 +1,290 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: predictive-autoscaler
+  namespace: project-system
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: predictive-autoscaler-readonly
+  namespace: lstm-experiments
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: predictive-autoscaler-live-scaling
+  namespace: lstm-experiments
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["workload-primary", "standby-workload-primary"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["patch"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: predictive-autoscaler-standby-pod-labels
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods"]
+        scope: "Namespaced"
+  matchConditions:
+    - name: only-predictive-autoscaler-sa
+      expression: "request.userInfo.username == 'system:serviceaccount:project-system:predictive-autoscaler'"
+  validations:
+    - expression: >-
+        has(oldObject.metadata.labels) &&
+        has(object.metadata.labels) &&
+        'standby-pool' in oldObject.metadata.labels &&
+        'standby-pool' in object.metadata.labels &&
+        oldObject.metadata.labels['standby-pool'] == 'standby-workload-primary' &&
+        object.metadata.labels['standby-pool'] == 'standby-workload-primary' &&
+        object.metadata.name.startsWith('standby-workload-primary-')
+      message: "predictive-autoscaler may modify only standby-workload-primary pods."
+    - expression: >-
+        oldObject.metadata.labels.all(k,
+          k in ['app', 'standby-state'] ||
+          (k in object.metadata.labels && object.metadata.labels[k] == oldObject.metadata.labels[k])
+        ) &&
+        object.metadata.labels.all(k,
+          k in ['app', 'standby-state'] ||
+          (k in oldObject.metadata.labels && oldObject.metadata.labels[k] == object.metadata.labels[k])
+        )
+      message: "predictive-autoscaler may modify only the 'app' and 'standby-state' labels on standby pods."
+    - expression: >-
+        (!('app' in object.metadata.labels) || object.metadata.labels['app'] == 'workload-primary') &&
+        'standby-state' in object.metadata.labels &&
+        object.metadata.labels['standby-state'] in ['active', 'inactive']
+      message: "Standby pod labels must preserve standby-state in {'active','inactive'} and app absent or 'workload-primary'."
+    - expression: >-
+        object.spec == oldObject.spec &&
+        object.status == oldObject.status &&
+        (has(object.metadata.annotations) == has(oldObject.metadata.annotations)) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+        (has(object.metadata.finalizers) == has(oldObject.metadata.finalizers)) &&
+        (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+      message: "predictive-autoscaler must not alter pod spec, status, annotations, or finalizers."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: predictive-autoscaler-standby-pod-labels-binding
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+spec:
+  policyName: predictive-autoscaler-standby-pod-labels
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: lstm-experiments
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: predictive-autoscaler-live-scaling
+  namespace: lstm-experiments
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: predictive-autoscaler-live-scaling
+subjects:
+  - kind: ServiceAccount
+    name: predictive-autoscaler
+    namespace: project-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: predictive-autoscaler-readonly
+  namespace: lstm-experiments
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: predictive-autoscaler-readonly
+subjects:
+  - kind: ServiceAccount
+    name: predictive-autoscaler
+    namespace: project-system
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: predictive-autoscaler-admin
+  namespace: project-system
+  labels:
+    app: predictive-autoscaler
+type: Opaque
+stringData:
+  AUTOSCALER_ADMIN_TOKEN: "stage4-dryrun-operator-token"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: predictive-autoscaler
+  namespace: project-system
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: predictive-autoscaler
+  template:
+    metadata:
+      labels:
+        app: predictive-autoscaler
+        component: autoscaling-controller
+    spec:
+      serviceAccountName: predictive-autoscaler
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: predictive-autoscaler
+          image: predictive-autoscaler:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8005
+              protocol: TCP
+          env:
+            - name: AUTOSCALER_HOST
+              value: "0.0.0.0"
+            - name: AUTOSCALER_PORT
+              value: "8005"
+            - name: DRY_RUN
+              value: "true"
+            - name: ALLOW_LIVE_MODE
+              value: "true"
+            - name: AUTO_CYCLE_ENABLED
+              value: "false"
+            - name: PREDICTION_SERVICE_URL
+              value: "http://bilstm-prediction-service.project-system.svc.cluster.local:8004"
+            - name: PREDICTION_MAX_AGE_SEC
+              value: "1200"
+            - name: PREDICTION_TARGET_GRACE_SEC
+              value: "300"
+            - name: OPA_SERVER_URL
+              value: "http://opa-service.project-system.svc.cluster.local:8181/v1/data/autoscaler/policy/result"
+            - name: PROMETHEUS_URL
+              value: "http://prometheus.project-system.svc.cluster.local:9090"
+            - name: TARGET_NAMESPACE
+              value: "lstm-experiments"
+            - name: TARGET_DEPLOYMENT
+              value: "workload-primary"
+            - name: STANDBY_DEPLOYMENT
+              value: "standby-workload-primary"
+            - name: TARGET_SERVICE
+              value: "workload-primary"
+            - name: TARGET_CONTAINER
+              value: "workload-engine"
+            - name: TARGET_CPU_UTIL_PERCENT
+              value: "50.0"
+            - name: SCALE_UP_THRESHOLD_PERCENT
+              value: "50.0"
+            - name: SCALE_DOWN_THRESHOLD_PERCENT
+              value: "35.0"
+            - name: MIN_REPLICAS
+              value: "1"
+            - name: MAX_REPLICAS
+              value: "5"
+            - name: COOLDOWN_SECONDS
+              value: "900"
+            - name: AUTOSCALER_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: predictive-autoscaler-admin
+                  key: AUTOSCALER_ADMIN_TOKEN
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8005
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8005
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: predictive-autoscaler
+  namespace: project-system
+  labels:
+    app: predictive-autoscaler
+    component: autoscaling-controller
+spec:
+  type: ClusterIP
+  selector:
+    app: predictive-autoscaler
+  ports:
+    - name: http
+      port: 8005
+      targetPort: 8005
+      protocol: TCP

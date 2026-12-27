@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>K8s DDoS &amp; Predictive Autoscaling Control Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">K8S</div>
+        <div>
+          <div class="brand-title">Autoscale + DDoS</div>
+          <div class="brand-sub">Operator Console</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="sidebar-nav">
+        <button class="nav-item active" data-page="overview">1. Overview</button>
+        <button class="nav-item" data-page="security">2. Traffic Security</button>
+        <button class="nav-item" data-page="monitoring">3. Resource Monitoring</button>
+        <button class="nav-item" data-page="predictions">4. Predictions</button>
+        <button class="nav-item" data-page="autoscaling">5. Autoscaling &amp; Pods</button>
+        <button class="nav-item" data-page="controls">6. System Controls &amp; Events</button>
+        <button class="nav-item" data-page="traffic_cpu">7. Traffic &amp; CPU Monitor</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="muted small">Namespaces</div>
+        <div class="mono small">project-system</div>
+        <div class="mono small">lstm-experiments</div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title">System Overview</h1>
+          <span id="global-status-pill" class="badge badge-unknown">CONNECTING</span>
+        </div>
+        <div class="topbar-right">
+          <span id="last-refresh-label" class="muted small mono">Updated: —</span>
+          <label class="poll-select-wrap small muted">
+            Poll:
+            <select id="poll-interval-select">
+              <option value="10000">10s</option>
+              <option value="15000" selected>15s</option>
+              <option value="30000">30s</option>
+              <option value="0">Paused</option>
+            </select>
+          </label>
+          <button id="refresh-now-btn" class="btn btn-secondary">Refresh Now</button>
+        </div>
+      </header>
+
+      <main id="page-content" class="content-area">
+        <div class="loading-box">Loading live cluster state...</div>
+      </main>
+    </div>
+  </div>
+
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="modal-title">Confirm Operation</h3>
+      <p id="modal-body" class="muted"></p>
+      <div id="modal-extra"></div>
+      <div class="modal-actions">
+        <button id="modal-cancel-btn" class="btn btn-secondary">Cancel</button>
+        <button id="modal-confirm-btn" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/static/main.js"></script>
+</body>
+</html>

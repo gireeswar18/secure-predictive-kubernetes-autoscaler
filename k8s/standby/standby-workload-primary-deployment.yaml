@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: standby-workload-primary
+  namespace: lstm-experiments
+  labels:
+    standby-pool: standby-workload-primary
+    standby-target: workload-primary
+    workload-group: lstm-dataset
+    workload-role: standby
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      standby-pool: standby-workload-primary
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        # Owned solely via `standby-pool: standby-workload-primary` (never modified on promotion).
+        # Omits `app: workload-primary` while inactive so Service/workload-primary routes zero traffic
+        # and prevents prefix/selector collisions with workload-primary pods and Prometheus queries.
+        standby-pool: standby-workload-primary
+        standby-target: workload-primary
+        workload-group: lstm-dataset
+        workload-role: standby
+        standby-state: inactive
+    spec:
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      securityContext:
+        fsGroup: 10002
+        runAsGroup: 10002
+        runAsNonRoot: true
+        runAsUser: 10002
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: workload-engine
+          image: lstm-workload-generator:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --mode=worker
+            - --schedule=primary
+            - --offset-sec=0
+            - --peer-url=http://traffic-peer.lstm-experiments.svc.cluster.local:8080
+            - --work-dir=/var/work
+            - --disk-file-mb=64
+            - --port=8080
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 1
+            successThreshold: 1
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 1
+            successThreshold: 1
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 800m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: scratch-disk
+              mountPath: /var/work
+      volumes:
+        - name: scratch-disk
+          emptyDir:
+            sizeLimit: 256Mi

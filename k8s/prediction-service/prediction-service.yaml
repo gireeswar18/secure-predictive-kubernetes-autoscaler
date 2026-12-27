@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bilstm-prediction-service
+  namespace: project-system
+  labels:
+    app: bilstm-prediction-service
+    component: cpu-prediction
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bilstm-prediction-service
+  template:
+    metadata:
+      labels:
+        app: bilstm-prediction-service
+        component: cpu-prediction
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: bilstm-prediction-service
+          image: bilstm-prediction-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8004
+              protocol: TCP
+          env:
+            - name: PREDICTION_HOST
+              value: "0.0.0.0"
+            - name: PREDICTION_PORT
+              value: "8004"
+            - name: MODEL_DIR
+              value: "/app/outputs/bitbrains_bilstm"
+            - name: PROMETHEUS_URL
+              value: "http://prometheus.project-system.svc.cluster.local:9090"
+            - name: TARGET_NAMESPACE
+              value: "lstm-experiments"
+            - name: TARGET_DEPLOYMENT
+              value: "workload-primary"
+            - name: TARGET_CONTAINER
+              value: "workload-engine"
+            - name: ACTIVE_POD_METRIC
+              value: "workload_pod_active"
+            - name: MIN_SCRAPES_PER_BIN
+              value: "50"
+            - name: PROMETHEUS_TIMEOUT_SEC
+              value: "10.0"
+            - name: ROLLING_ENABLED
+              value: "true"
+            - name: ROLLING_POLL_INTERVAL_SEC
+              value: "30.0"
+            - name: AUTO_RECOVER_ON_STARTUP
+              value: "true"
+            - name: RECOVERY_LOOKBACK_BINS
+              value: "1"
+            - name: PERSISTED_SEARCH_HOURS
+              value: "72"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8004
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8004
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bilstm-prediction-service
+  namespace: project-system
+  labels:
+    app: bilstm-prediction-service
+    component: cpu-prediction
+spec:
+  type: ClusterIP
+  selector:
+    app: bilstm-prediction-service
+  ports:
+    - name: http
+      port: 8004
+      targetPort: 8004
+      protocol: TCP

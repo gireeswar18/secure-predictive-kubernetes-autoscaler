@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opa-service
+  namespace: project-system
+  labels:
+    app: opa-service
+    component: autoscaling-policy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: opa-service
+  template:
+    metadata:
+      labels:
+        app: opa-service
+        component: autoscaling-policy
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - "run"
+            - "--server"
+            - "--addr=0.0.0.0:8181"
+            - "--set=decision_logs.console=true"
+            - "/policies/autoscaling.rego"
+          ports:
+            - name: http
+              containerPort: 8181
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /health?bundles
+              port: 8181
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8181
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: policy-dir
+              mountPath: /policies
+              readOnly: true
+      volumes:
+        - name: policy-dir
+          configMap:
+            name: opa-autoscaling-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa-service
+  namespace: project-system
+  labels:
+    app: opa-service
+    component: autoscaling-policy
+spec:
+  type: ClusterIP
+  selector:
+    app: opa-service
+  ports:
+    - name: http
+      port: 8181
+      targetPort: 8181
+      protocol: TCP

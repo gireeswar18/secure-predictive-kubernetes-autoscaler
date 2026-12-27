@@ -1,0 +1,25 @@
+HOW TO START THE PROJECT (After Docker & Minikube Are Running)
+==================================================================
+
+1. Open PowerShell in the project root:
+   cd "d:\Final Project\Implementation"
+
+2. Check that Minikube and your Kubernetes pods are running:
+   minikube status
+   kubectl get pods -n project-system
+   kubectl get pods -n lstm-experiments
+
+   (Wait until the pods show Status = Running / Ready.)
+
+3. Activate the Python virtual environment:
+   .\.venv\Scripts\Activate.ps1
+
+4. Start the Control Dashboard (backend + frontend + automatic port-forwarding):
+   python -m src.dashboard_backend.app
+
+5. Open the Dashboard in your browser:
+   http://127.0.0.1:8010
+
+6. To stop the project:
+   - Press Ctrl + C in the PowerShell window running the dashboard.
+   - Run: deactivate
